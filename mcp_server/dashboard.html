@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rehearsal Ops Console</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --panel2: #1c222b; --line: #2a313c;
+    --text: #e6e9ee; --muted: #8b95a5; --accent: #7aa2ff;
+    --ok: #3fb97f; --bad: #f06a6a; --warn: #e8b04a;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+           padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand b { font-size: 18px; letter-spacing: .02em; }
+  .brand span { color: var(--muted); }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 12px;
+          letter-spacing: .04em; border: 1px solid currentColor; }
+  .s-bad { color: var(--bad); } .s-ok { color: var(--ok); } .s-warn { color: var(--warn); } .s-info { color: var(--accent); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+           padding: 7px 12px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.danger { border-color: #6b3a3a; } button.danger:hover { border-color: var(--bad); }
+  button.on { background: #3a2a10; border-color: var(--warn); color: var(--warn); }
+  main { padding: 16px 20px 40px; max-width: 1500px; margin: 0 auto; }
+  .pipeline { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 14px; }
+  .stage { padding: 8px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line);
+           color: var(--muted); font-size: 12px; text-align: center; }
+  .stage.done { color: var(--ok); border-color: #24563c; }
+  .stage.active { color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .stage.fail { color: var(--bad); border-color: #6b3a3a; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 2fr; gap: 12px; margin-bottom: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-width: 0; overflow-x: auto; }
+  td.mono, .apr .mono { overflow-wrap: anywhere; }
+  .kpi .label { color: var(--muted); font-size: 12px; }
+  .kpi .val { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .kpi .sub { color: var(--muted); font-size: 12px; }
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; }
+  .col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+       margin: 0 0 10px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.mono, .mono { font-family: var(--mono); font-size: 12px; }
+  .tag { font-family: var(--mono); font-size: 11px; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
+  .t-ok { background: #173a29; color: var(--ok); } .t-bad { background: #3d1f1f; color: var(--bad); }
+  .t-warn { background: #3a2f17; color: var(--warn); } .t-info { background: #1d2a45; color: var(--accent); }
+  .empty { color: var(--muted); font-style: italic; padding: 6px 0; }
+  .apr { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin-bottom: 8px; background: var(--panel2); }
+  .apr .row { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .feed { max-height: 360px; overflow: auto; font-size: 13px; }
+  .feed div { padding: 5px 0; border-bottom: 1px dashed var(--line); display: grid; grid-template-columns: 62px 86px 1fr; gap: 8px; }
+  .feed .t { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+  .feed .a { font-family: var(--mono); font-size: 11px; color: var(--accent); }
+  .report { font-size: 13px; max-height: 520px; overflow: auto; }
+  .report h1, .report h2, .report h3 { text-transform: none; letter-spacing: 0; color: var(--text); font-size: 15px; margin: 12px 0 6px; }
+  .report code { font-family: var(--mono); background: var(--panel2); padding: 1px 4px; border-radius: 3px; }
+  svg text { fill: var(--muted); font-size: 10px; font-family: var(--mono); }
+  @media (max-width: 1000px) {
+    .grid { grid-template-columns: 1fr; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpis .chart { grid-column: 1 / -1; }
+    .pipeline { grid-template-columns: repeat(4, 1fr); }
+  }
+  @media (max-width: 600px) {
+    header, main { padding-left: 16px; padding-right: 16px; }
+    .kpi .val { font-size: 20px; }
+    .feed div { grid-template-columns: 56px 1fr; } .feed .a { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>Rehearsal</b><span>orders-api · <span id="inc">INC-</span></span>
+    <span id="status" class="pill s-bad">…</span></div>
+  <div class="controls">
+    <button class="danger" onclick="act('drift')" title="Change production db_max_connections out of band">Simulate config drift</button>
+    <button id="faultBtn" onclick="act('fault')" title="Next executed change meets a traffic spike">Fault injection: off</button>
+    <button onclick="act('reset')">New incident</button>
+    <button class="danger" onclick="if(confirm('Clear outcome memory?'))act('clear_memory')">Clear memory</button>
+  </div>
+</header>
+<main>
+  <div class="pipeline" id="pipeline"></div>
+  <div class="kpis">
+    <div class="card kpi"><div class="label">Production p95</div><div class="val" id="k-p95">–</div><div class="sub">SLO 300 ms</div></div>
+    <div class="card kpi"><div class="label">Error rate</div><div class="val" id="k-err">–</div><div class="sub">SLO 1%</div></div>
+    <div class="card kpi"><div class="label">DB connections</div><div class="val" id="k-db">–</div><div class="sub" id="k-db-sub"></div></div>
+    <div class="card kpi"><div class="label">Pool utilisation</div><div class="val" id="k-pool">–</div><div class="sub">per replica</div></div>
+    <div class="card chart"><h2><span>p95 latency (live)</span><span id="k-sig" class="mono"></span></h2><svg id="spark" viewBox="0 0 400 90" width="100%" height="90" preserveAspectRatio="none"></svg></div>
+  </div>
+  <div class="grid">
+    <div class="col">
+      <div class="card"><h2><span>Environment parity · production vs sandbox</span></h2><table id="parity"></table></div>
+      <div class="card"><h2><span>Rehearsals</span><span id="rcount"></span></h2><div id="rehearsals"></div></div>
+      <div class="card"><h2><span>Approvals</span><span>bound to change + preconditions</span></h2><div id="approvals"></div></div>
+      <div class="card"><h2><span>Final incident report</span></h2><div id="report" class="report"></div></div>
+    </div>
+    <div class="col">
+      <div class="card"><h2><span>Agent activity</span></h2><div class="feed" id="feed"></div></div>
+      <div class="card"><h2><span>Outcome memory</span><span id="mcount"></span></h2><div id="memory"></div></div>
+    </div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = v => v === null || v === undefined ? '—' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
+const pct = x => (x * 100).toFixed(x > 0 && x < .1 ? 1 : 0) + '%';
+const kv = o => Object.entries(o || {}).map(([k, v]) => `${k}=${fmt(v)}`).join(', ');
+const tagFor = v => ({PASS:'t-ok', FAIL:'t-bad', EXECUTED:'t-ok', STALE:'t-bad', 'AWAITING HUMAN':'t-warn',
+  success:'t-ok', failed_in_rehearsal:'t-bad', rolled_back:'t-warn', failed_in_production:'t-bad'}[v] || 't-warn');
+
+async function act(a) {
+  await fetch('/api/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: a})});
+  tick();
+}
+
+const STAGES = ['Alert', 'Investigate', 'Rehearse', 'Approve', 'Execute', 'Verify', 'Record'];
+function stageIndex(s) {
+  const st = s.status, acts = s.activity.filter(a => a.actor === 'agent').length;
+  if (s.memory && s.approvals.some(a => a.recorded)) return 7;
+  if (st === 'RESOLVED' || st.startsWith('ROLLED') || st === 'VERIFICATION FAILED') return 6;
+  if (st === 'VERIFYING') return 5;
+  if (st === 'AWAITING APPROVAL' || st === 'APPROVAL STALE') return 3;
+  if (st === 'REHEARSING') return 2;
+  return acts > 0 ? 1 : 0;
+}
+
+function renderPipeline(s) {
+  const idx = stageIndex(s), failed = s.status.startsWith('ROLLED') || s.status === 'VERIFICATION FAILED';
+  $('pipeline').innerHTML = STAGES.map((n, i) => {
+    let c = i < idx ? 'done' : i === idx ? 'active' : '';
+    if (failed && i === 5) c = 'fail';
+    if (idx === 7) c = 'done';
+    return `<div class="stage ${c}">${i + 1}. ${n}</div>`;
+  }).join('');
+}
+
+function spark(hist) {
+  const svg = $('spark'); if (!hist.length) return;
+  const W = 400, H = 90, max = Math.max(3200, ...hist.map(h => h.p95));
+  const y = v => H - 6 - (v / max) * (H - 12);
+  const x = i => hist.length === 1 ? W : (i / (hist.length - 1)) * W;
+  const pts = hist.map((h, i) => `${x(i).toFixed(1)},${y(h.p95).toFixed(1)}`).join(' ');
+  const last = hist[hist.length - 1].p95, col = last > 300 ? 'var(--bad)' : 'var(--ok)';
+  svg.innerHTML = `<line x1="0" x2="${W}" y1="${y(300)}" y2="${y(300)}" stroke="var(--warn)" stroke-dasharray="4 4" stroke-width="1"/>
+    <text x="4" y="${y(300) - 3}">SLO 300ms</text>
+    <polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+}
+
+function md(src) {
+  let h = esc(src);
+  h = h.replace(/^### (.*)$/gm, '<h3>$1</h3>').replace(/^## (.*)$/gm, '<h2>$1</h2>').replace(/^# (.*)$/gm, '<h1>$1</h1>');
+  h = h.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  h = h.replace(/^\s*[-*] (.*)$/gm, '<li>$1</li>').replace(/(<li>.*<\/li>\n?)+/g, m => `<ul>${m}</ul>`);
+  return h.replace(/\n{2,}/g, '<br><br>').replace(/\n(?!<)/g, '<br>');
+}
+
+function render(s) {
+  $('inc').textContent = s.alert.incident_id;
+  const st = s.status, cls = st === 'RESOLVED' ? 's-ok' : /STALE|FAIL|ALERT|ROLLED/.test(st) ? 's-bad' : st.includes('APPROVAL') ? 's-warn' : 's-info';
+  $('status').className = 'pill ' + cls; $('status').textContent = st;
+  $('faultBtn').textContent = 'Fault injection: ' + (s.fault_injection ? 'ON' : 'off');
+  $('faultBtn').classList.toggle('on', s.fault_injection);
+  renderPipeline(s);
+
+  const m = s.metrics;
+  $('k-p95').textContent = Math.round(m.p95_ms) + ' ms'; $('k-p95').className = 'val ' + (m.p95_ms > 300 ? 's-bad' : 's-ok');
+  $('k-err').textContent = pct(m.error_rate); $('k-err').className = 'val ' + (m.error_rate > .01 ? 's-bad' : 's-ok');
+  $('k-db').textContent = `${Math.round(m.db_connections_used)} / ${m.db_max_connections}`;
+  $('k-db-sub').textContent = 'used / max_connections';
+  $('k-pool').textContent = Math.round(m.pool_utilisation * 100) + '%'; $('k-pool').className = 'val ' + (m.pool_utilisation >= 1 ? 's-bad' : 's-ok');
+  $('k-sig').textContent = 'signature: ' + m.signature;
+  spark(s.history);
+
+  $('parity').innerHTML = '<tr><th>Setting</th><th>Production</th><th>Sandbox</th><th></th></tr>' +
+    s.parity.map(p => `<tr><td class="mono">${esc(p.key)}</td><td class="mono">${esc(fmt(p.production))}</td>
+      <td class="mono">${esc(fmt(p.sandbox))}</td><td>${p.match ? '<span class="tag t-ok">match</span>' : '<span class="tag t-bad">MISMATCH</span>'}</td></tr>`).join('');
+
+  $('rcount').textContent = s.rehearsals.length ? s.rehearsals.length + ' run(s)' : '';
+  $('rehearsals').innerHTML = s.rehearsals.length ? '<table><tr><th>Cand.</th><th>Change</th><th>Reproduced</th><th>Parity</th><th>Load test</th><th>Verdict</th></tr>' +
+    s.rehearsals.map(r => {
+      const tm = r.test_metrics, mm = Object.keys(r.parity.mismatches);
+      const v = r.verdict.startsWith('INVALID') ? 'INVALID' : r.verdict;
+      return `<tr><td class="mono">${esc(r.candidate_id)}</td><td class="mono">${esc(kv(r.change))}</td>
+        <td>${r.reproduction.reproduced ? '<span class="tag t-ok">yes</span>' : '<span class="tag t-bad">no</span>'} <span class="mono" style="color:var(--muted)">Δ${r.reproduction.p95_delta_pct}%</span></td>
+        <td>${mm.length ? '<span class="tag t-bad">' + esc(mm.join(', ')) + '</span>' : '<span class="tag t-ok">ok</span>'}</td>
+        <td class="mono">${Math.round(tm.p95_ms)}ms · ${pct(tm.error_rate)}</td>
+        <td><span class="tag ${tagFor(v)}" title="${esc(r.verdict)}">${esc(v)}</span></td></tr>`;
+    }).join('') + '</table>' : '<div class="empty">No rehearsals yet.</div>';
+
+  $('approvals').innerHTML = s.approvals.length ? s.approvals.slice().reverse().map(a => `<div class="apr">
+      <div class="row"><b class="mono">${esc(a.approval_id)}</b><span class="tag ${tagFor(a.status)}">${esc(a.status)}</span></div>
+      <div class="mono" style="margin-top:6px">change: ${esc(kv(a.change))}</div>
+      <div class="mono" style="color:var(--muted)">bound to: ${esc(kv(a.preconditions))} · hash ${esc(a.preconditions_hash)}</div>
+      ${a.drift ? `<div class="mono s-bad" style="margin-top:4px">drift: ${esc(Object.entries(a.drift).map(([k, d]) => `${k} ${d.approved} → ${d.now}`).join(', '))}</div>` : ''}
+    </div>`).join('') : '<div class="empty">No approval requests yet.</div>';
+
+  $('report').innerHTML = s.report ? md(s.report) : '<div class="empty">The agent publishes its final report here.</div>';
+
+  const feed = $('feed'), atBottom = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 10;
+  feed.innerHTML = s.activity.map(a => {
+    const t = new Date(a.t * 1000).toLocaleTimeString([], {hour12: false});
+    const c = {ok: 's-ok', bad: 's-bad', warn: 's-warn'}[a.level] || '';
+    return `<div><span class="t">${t}</span><span class="a">${esc(a.actor)}</span><span class="${c}">${esc(a.text)}</span></div>`;
+  }).join('');
+  if (atBottom) feed.scrollTop = feed.scrollHeight;
+
+  $('mcount').textContent = s.memory.length + ' record(s)';
+  $('memory').innerHTML = s.memory.length ? '<table><tr><th>Strategy</th><th>Result</th><th>Conditions</th><th>Pred → actual p95</th></tr>' +
+    s.memory.slice().reverse().map(r => `<tr><td class="mono">${esc(kv(r.change))}</td><td><span class="tag ${tagFor(r.result)}">${esc(r.result)}</span></td>
+      <td class="mono">${esc(kv(r.conditions))}</td>
+      <td class="mono">${r.predicted ? Math.round(r.predicted.p95_ms) + ' → ' + Math.round(r.actual.p95_ms) + 'ms' : '—'}</td></tr>`).join('') + '</table>'
+    : '<div class="empty">Empty. Outcomes are recorded after rehearsals fail and after executed changes.</div>';
+}
+
+async function tick() {
+  try { render(await (await fetch('/api/state')).json()); } catch (e) { console.error(e); }
+}
+tick(); setInterval(tick, 1500);
+</script>
+</body>
+</html>

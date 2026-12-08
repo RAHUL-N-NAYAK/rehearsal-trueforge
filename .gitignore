@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+outcome_memory.json
+trueforge/agent_spec.generated.json
+.env
