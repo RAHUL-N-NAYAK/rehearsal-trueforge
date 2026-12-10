@@ -58,7 +58,9 @@ Keep the dashboard open beside the chat. To start a fresh incident, click **New 
 
 ## Entering your own data, or using dummy presets
 
-Open **Scenario data** at the top of the dashboard. Pick a preset and click **Load preset into form**, edit any value, then click **Apply & open new incident**. The agent's tools read the new values immediately, so the next chat starts from your scenario.
+The dashboard opens with **Dummy data: ON** and the default scenario already loaded, so the demo works with no setup. Click any scenario button (Replica trap, Image version trap, and so on) to switch instantly; this opens a new incident with those values, and the form below shows them read-only.
+
+To use your own numbers, switch the toggle to **OFF**, edit any value, and click **Apply my values & open new incident**. Switch it back ON to return to the dummy scenarios. The active scenario survives a page reload.
 
 **What you can enter**
 

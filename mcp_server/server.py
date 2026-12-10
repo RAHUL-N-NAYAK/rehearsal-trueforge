@@ -187,7 +187,13 @@ async def action(req: Request):
     body = await req.json()
     act = body.get("action")
     if act == "configure":
-        res = scenario.configure(body.get("spec") or {})
+        name = body.get("preset")
+        if name:
+            if name not in PRESETS:
+                return JSONResponse({"error": "unknown preset"}, status_code=400)
+            res = scenario.configure(preset_spec(name), name)
+        else:
+            res = scenario.configure(body.get("spec") or {}, "custom")
         return JSONResponse(res, status_code=400 if "error" in res else 200)
     if act == "drift":
         scenario.drift()

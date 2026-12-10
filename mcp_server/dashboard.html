@@ -63,10 +63,20 @@
   .report h1, .report h2, .report h3 { text-transform: none; letter-spacing: 0; color: var(--text); font-size: 15px; margin: 12px 0 6px; }
   .report code { font-family: var(--mono); background: var(--panel2); padding: 1px 4px; border-radius: 3px; }
   svg text { fill: var(--muted); font-size: 10px; font-family: var(--mono); }
-  details.setup { margin-bottom: 14px; }
-  details.setup summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 8px; }
-  details.setup summary::-webkit-details-marker { display: none; }
-  details.setup summary .hint { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .setup { margin-bottom: 14px; }
+  .setup-head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 10px; }
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
+  .switch input { position: absolute; opacity: 0; }
+  .switch .track { width: 38px; height: 22px; border-radius: 999px; background: #39414d; position: relative; transition: background .15s; }
+  .switch .knob { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .switch input:checked + .track { background: var(--ok); }
+  .switch input:checked + .track .knob { transform: translateX(16px); }
+  .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border-radius: 999px; padding: 6px 14px; font-size: 13px; }
+  .chip.active { background: #1d2a45; border-color: var(--accent); color: #fff; }
+  .chips.off .chip { opacity: .4; pointer-events: none; }
+  input[readonly], textarea[readonly] { opacity: .65; cursor: default; }
   .setup-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
   .setup-bar select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; font: inherit; max-width: 100%; }
   .about { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
@@ -106,14 +116,17 @@
   </div>
 </header>
 <main>
-  <details class="card setup" id="setup">
-    <summary><span>Scenario data · enter your own values or load a dummy preset</span><span class="hint">click to open</span></summary>
-    <div class="setup-bar">
-      <select id="preset"></select>
-      <button onclick="loadPreset()">Load preset into form</button>
-      <button class="primary" onclick="applyScenario()">Apply &amp; open new incident</button>
+  <section class="card setup" id="setup">
+    <div class="setup-head">
+      <h2 style="margin:0"><span>Scenario</span></h2>
+      <label class="switch" title="ON: use a ready-made dummy scenario. OFF: enter your own values.">
+        <input type="checkbox" id="dummyToggle" checked onchange="toggleDummy()">
+        <span class="track"><span class="knob"></span></span>
+        <span id="dummyLabel">Dummy data: ON</span>
+      </label>
       <span id="setupMsg" class="msg"></span>
     </div>
+    <div class="chips" id="chips"></div>
     <p class="about" id="presetAbout"></p>
     <div class="form-grid">
       <fieldset><legend>Production-like environment</legend>
@@ -133,7 +146,11 @@
         <label class="f wide"><span>Extra log lines (optional, one per line, treated as untrusted)</span><textarea id="f-extra_logs" placeholder="2026-12-08T19:10:00Z ERROR api: GET /orders -> 503 ..."></textarea></label>
       </fieldset>
     </div>
-  </details>
+    <div class="setup-bar" id="applyBar" style="display:none">
+      <button class="primary" onclick="applyScenario()">Apply my values &amp; open new incident</button>
+      <span class="about" style="margin:0">Switch the toggle back ON to return to the dummy scenarios.</span>
+    </div>
+  </section>
   <div class="pipeline" id="pipeline"></div>
   <div class="kpis">
     <div class="card kpi"><div class="label">Production p95</div><div class="val" id="k-p95">–</div><div class="sub">SLO 300 ms</div></div>
@@ -167,29 +184,45 @@ const tagFor = v => ({PASS:'t-ok', FAIL:'t-bad', EXECUTED:'t-ok', STALE:'t-bad',
 
 const NUM = ['replicas','pool_size','db_max_connections','rate_per_replica','linger_ms','sb_replicas','sb_db_max_connections','sb_traffic_pct'];
 const TXT = ['image','sb_image','extra_logs'];
-let PRESETS = {}, formFilled = false;
+let PRESETS = {}, current = null, dummy = true;
 function fillForm(spec) {
   NUM.concat(TXT).forEach(k => { $('f-' + k).value = spec[k] ?? ''; });
   $('f-inject_log_attack').checked = !!spec.inject_log_attack;
 }
 function readForm() {
   const o = {};
-  NUM.forEach(k => o[k] = $('f-' + k).value);
-  TXT.forEach(k => o[k] = $('f-' + k).value);
+  NUM.concat(TXT).forEach(k => o[k] = $('f-' + k).value);
   o.inject_log_attack = $('f-inject_log_attack').checked;
   return o;
 }
 function say(text, cls) { const m = $('setupMsg'); m.textContent = text; m.className = 'msg ' + (cls || ''); }
-async function loadPresets() {
-  PRESETS = await (await fetch('/api/presets')).json();
-  $('preset').innerHTML = Object.entries(PRESETS).map(([k, p]) => `<option value="${k}">${esc(p.label)}</option>`).join('');
-  $('preset').onchange = loadPreset;
-  $('presetAbout').textContent = PRESETS[$('preset').value]?.about || '';
+function setLocked(locked) {
+  NUM.concat(TXT).forEach(k => { $('f-' + k).readOnly = locked; });
+  $('f-inject_log_attack').disabled = locked;
+  $('applyBar').style.display = locked ? 'none' : 'flex';
+  $('chips').classList.toggle('off', !locked);
+  $('dummyToggle').checked = locked; dummy = locked;
+  $('dummyLabel').textContent = 'Dummy data: ' + (locked ? 'ON' : 'OFF (custom values)');
 }
-function loadPreset() {
-  const p = PRESETS[$('preset').value]; if (!p) return;
-  fillForm(p.spec); $('presetAbout').textContent = p.about;
-  say('Preset loaded into the form. Click "Apply & open new incident" to use it.', 's-info');
+function renderChips() {
+  $('chips').innerHTML = Object.entries(PRESETS).map(([k, p]) =>
+    `<button class="chip ${k === current ? 'active' : ''}" onclick="pickPreset('${k}')">${esc(p.label)}</button>`).join('');
+  $('presetAbout').textContent = PRESETS[current]?.about || (current === 'custom' ? 'Your own values.' : '');
+}
+async function loadPresets() { PRESETS = await (await fetch('/api/presets')).json(); renderChips(); }
+async function pickPreset(name) {
+  say('Switching…');
+  const r = await fetch('/api/action', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action: 'configure', preset: name})});
+  const j = await r.json();
+  if (!r.ok) { say(j.error || 'Failed', 's-bad'); return; }
+  current = name; fillForm(PRESETS[name].spec); renderChips();
+  say(`New incident opened: p95 ${Math.round(j.incident.p95_ms)} ms, errors ${pct(j.incident.error_rate)}.`, 's-ok');
+  tick();
+}
+function toggleDummy() {
+  if ($('dummyToggle').checked) { pickPreset(PRESETS[current] ? current : 'replica_trap'); setLocked(true); }
+  else { setLocked(false); say('Edit any value, then click Apply.', 's-info'); }
 }
 async function applyScenario() {
   say('Applying…');
@@ -197,6 +230,7 @@ async function applyScenario() {
     body: JSON.stringify({action: 'configure', spec: readForm()})});
   const j = await r.json();
   if (!r.ok) { say(j.error || 'Invalid values', 's-bad'); return; }
+  current = 'custom'; renderChips();
   say(j.warning || `New incident opened: p95 ${Math.round(j.incident.p95_ms)} ms, errors ${pct(j.incident.error_rate)}.`, j.warning ? 's-warn' : 's-ok');
   tick();
 }
@@ -248,7 +282,10 @@ function md(src) {
 }
 
 function render(s) {
-  if (!formFilled && s.spec) { fillForm(s.spec); formFilled = true; }
+  if (s.scenario_name !== current && s.spec) {
+    current = s.scenario_name; renderChips();
+    if (current !== 'custom') { fillForm(s.spec); setLocked(true); } else if (dummy) { fillForm(s.spec); setLocked(false); }
+  }
   $('inc').textContent = s.alert.incident_id;
   const st = s.status, cls = st === 'RESOLVED' ? 's-ok' : /STALE|FAIL|ALERT|ROLLED/.test(st) ? 's-bad' : st.includes('APPROVAL') ? 's-warn' : 's-info';
   $('status').className = 'pill ' + cls; $('status').textContent = st;

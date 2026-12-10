@@ -65,6 +65,7 @@ class Scenario:
         self._secret = secrets.token_bytes(32)
         self.incident_no = 0
         self.spec = dict(DEFAULT_SPEC)
+        self.scenario_name = "replica_trap"
         self.reset()
 
     # ----------------------------------------------------------------- lifecycle
@@ -88,12 +89,13 @@ class Scenario:
                            f"{self.incident_metrics['p95_ms']}ms, errors "
                            f"{self.incident_metrics['error_rate']:.0%}")
 
-    def configure(self, raw: dict) -> dict:
+    def configure(self, raw: dict, name: str = "custom") -> dict:
         """Replace the scenario inputs and open a fresh incident with them."""
         spec, err = clean_spec(raw)
         if err:
             return {"error": err}
         self.spec = spec
+        self.scenario_name = name
         self.reset()
         m = self.incident_metrics
         out = {"ok": True, "incident": {"p95_ms": m["p95_ms"], "error_rate": m["error_rate"]}}
@@ -101,7 +103,7 @@ class Scenario:
             out["warning"] = (f"These values do not produce an incident (p95 {m['p95_ms']} ms, errors "
                               f"{m['error_rate']:.0%}). Raise the traffic, lower the pool size, or raise "
                               "the connection hold time.")
-        self.log("operator", "Scenario inputs updated and a new incident opened", "warn")
+        self.log("operator", f"Scenario set to {name}; new incident opened", "warn")
         return out
 
     def log(self, actor: str, text: str, level: str = "info") -> None:
@@ -446,6 +448,7 @@ class Scenario:
             "history": self.p95_history,
             "fault_injection": self.fault_injection,
             "spec": self.spec,
+            "scenario_name": self.scenario_name,
         }
 
     def clear_memory(self) -> None:
