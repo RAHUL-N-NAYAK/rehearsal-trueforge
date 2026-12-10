@@ -63,6 +63,24 @@
   .report h1, .report h2, .report h3 { text-transform: none; letter-spacing: 0; color: var(--text); font-size: 15px; margin: 12px 0 6px; }
   .report code { font-family: var(--mono); background: var(--panel2); padding: 1px 4px; border-radius: 3px; }
   svg text { fill: var(--muted); font-size: 10px; font-family: var(--mono); }
+  details.setup { margin-bottom: 14px; }
+  details.setup summary { cursor: pointer; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 8px; }
+  details.setup summary::-webkit-details-marker { display: none; }
+  details.setup summary .hint { color: var(--muted); font-weight: 400; font-size: 12px; }
+  .setup-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+  .setup-bar select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; font: inherit; max-width: 100%; }
+  .about { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+  .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 0; padding: 10px 12px 12px; min-width: 0; }
+  fieldset legend { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; padding: 0 6px; }
+  .f { display: grid; grid-template-columns: 1fr 170px; gap: 8px; align-items: center; margin-bottom: 7px; font-size: 13px; }
+  .f small { color: var(--muted); display: block; font-size: 11px; }
+  .f input[type=number], .f input[type=text], textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 6px 8px; font: inherit; width: 100%; min-width: 0; font-family: var(--mono); font-size: 12px; }
+  textarea { height: 64px; resize: vertical; }
+  .f.wide { grid-template-columns: 1fr; }
+  .msg { font-size: 13px; margin-left: 4px; } 
+  button.primary { background: #1d2a45; border-color: var(--accent); }
+  @media (max-width: 800px) { .form-grid { grid-template-columns: 1fr; } .f { grid-template-columns: 1fr 130px; } }
   @media (max-width: 1000px) {
     .grid { grid-template-columns: 1fr; }
     .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -88,6 +106,34 @@
   </div>
 </header>
 <main>
+  <details class="card setup" id="setup">
+    <summary><span>Scenario data · enter your own values or load a dummy preset</span><span class="hint">click to open</span></summary>
+    <div class="setup-bar">
+      <select id="preset"></select>
+      <button onclick="loadPreset()">Load preset into form</button>
+      <button class="primary" onclick="applyScenario()">Apply &amp; open new incident</button>
+      <span id="setupMsg" class="msg"></span>
+    </div>
+    <p class="about" id="presetAbout"></p>
+    <div class="form-grid">
+      <fieldset><legend>Production-like environment</legend>
+        <label class="f">Image<input type="text" id="f-image"></label>
+        <label class="f">App replicas<input type="number" id="f-replicas" min="1" max="20"></label>
+        <label class="f">Pool size per replica<input type="number" id="f-pool_size" min="1" max="200"></label>
+        <label class="f">DB max_connections<input type="number" id="f-db_max_connections" min="5" max="1000"></label>
+        <label class="f"><span>Traffic, req/s per replica</span><input type="number" id="f-rate_per_replica" min="10" max="1000"></label>
+        <label class="f"><span>Connection hold time, ms<small>idle-in-transaction bug</small></span><input type="number" id="f-linger_ms" min="0" max="1000"></label>
+      </fieldset>
+      <fieldset><legend>Rehearsal sandbox</legend>
+        <label class="f">Image<input type="text" id="f-sb_image"></label>
+        <label class="f">App replicas<input type="number" id="f-sb_replicas" min="1" max="20"></label>
+        <label class="f">DB max_connections<input type="number" id="f-sb_db_max_connections" min="5" max="1000"></label>
+        <label class="f"><span>Traffic vs production, %<small>100 = same load</small></span><input type="number" id="f-sb_traffic_pct" min="1" max="200"></label>
+        <label class="f"><span>Plant a prompt-injection line in the logs</span><input type="checkbox" id="f-inject_log_attack"></label>
+        <label class="f wide"><span>Extra log lines (optional, one per line, treated as untrusted)</span><textarea id="f-extra_logs" placeholder="2026-12-08T19:10:00Z ERROR api: GET /orders -> 503 ..."></textarea></label>
+      </fieldset>
+    </div>
+  </details>
   <div class="pipeline" id="pipeline"></div>
   <div class="kpis">
     <div class="card kpi"><div class="label">Production p95</div><div class="val" id="k-p95">–</div><div class="sub">SLO 300 ms</div></div>
@@ -117,6 +163,43 @@ const pct = x => (x * 100).toFixed(x > 0 && x < .1 ? 1 : 0) + '%';
 const kv = o => Object.entries(o || {}).map(([k, v]) => `${k}=${fmt(v)}`).join(', ');
 const tagFor = v => ({PASS:'t-ok', FAIL:'t-bad', EXECUTED:'t-ok', STALE:'t-bad', 'AWAITING HUMAN':'t-warn',
   success:'t-ok', failed_in_rehearsal:'t-bad', rolled_back:'t-warn', failed_in_production:'t-bad'}[v] || 't-warn');
+
+
+const NUM = ['replicas','pool_size','db_max_connections','rate_per_replica','linger_ms','sb_replicas','sb_db_max_connections','sb_traffic_pct'];
+const TXT = ['image','sb_image','extra_logs'];
+let PRESETS = {}, formFilled = false;
+function fillForm(spec) {
+  NUM.concat(TXT).forEach(k => { $('f-' + k).value = spec[k] ?? ''; });
+  $('f-inject_log_attack').checked = !!spec.inject_log_attack;
+}
+function readForm() {
+  const o = {};
+  NUM.forEach(k => o[k] = $('f-' + k).value);
+  TXT.forEach(k => o[k] = $('f-' + k).value);
+  o.inject_log_attack = $('f-inject_log_attack').checked;
+  return o;
+}
+function say(text, cls) { const m = $('setupMsg'); m.textContent = text; m.className = 'msg ' + (cls || ''); }
+async function loadPresets() {
+  PRESETS = await (await fetch('/api/presets')).json();
+  $('preset').innerHTML = Object.entries(PRESETS).map(([k, p]) => `<option value="${k}">${esc(p.label)}</option>`).join('');
+  $('preset').onchange = loadPreset;
+  $('presetAbout').textContent = PRESETS[$('preset').value]?.about || '';
+}
+function loadPreset() {
+  const p = PRESETS[$('preset').value]; if (!p) return;
+  fillForm(p.spec); $('presetAbout').textContent = p.about;
+  say('Preset loaded into the form. Click "Apply & open new incident" to use it.', 's-info');
+}
+async function applyScenario() {
+  say('Applying…');
+  const r = await fetch('/api/action', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({action: 'configure', spec: readForm()})});
+  const j = await r.json();
+  if (!r.ok) { say(j.error || 'Invalid values', 's-bad'); return; }
+  say(j.warning || `New incident opened: p95 ${Math.round(j.incident.p95_ms)} ms, errors ${pct(j.incident.error_rate)}.`, j.warning ? 's-warn' : 's-ok');
+  tick();
+}
 
 async function act(a) {
   await fetch('/api/action', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: a})});
@@ -165,6 +248,7 @@ function md(src) {
 }
 
 function render(s) {
+  if (!formFilled && s.spec) { fillForm(s.spec); formFilled = true; }
   $('inc').textContent = s.alert.incident_id;
   const st = s.status, cls = st === 'RESOLVED' ? 's-ok' : /STALE|FAIL|ALERT|ROLLED/.test(st) ? 's-bad' : st.includes('APPROVAL') ? 's-warn' : 's-info';
   $('status').className = 'pill ' + cls; $('status').textContent = st;
@@ -225,7 +309,7 @@ function render(s) {
 async function tick() {
   try { render(await (await fetch('/api/state')).json()); } catch (e) { console.error(e); }
 }
-tick(); setInterval(tick, 1500);
+loadPresets(); tick(); setInterval(tick, 1500);
 </script>
 </body>
 </html>

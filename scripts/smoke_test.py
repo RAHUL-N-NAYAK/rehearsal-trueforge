@@ -18,8 +18,8 @@ from mcp.client.streamable_http import streamablehttp_client
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765"
 
 
-def action(name):
-    req = urllib.request.Request(f"{BASE}/api/action", data=json.dumps({"action": name}).encode(),
+def action(name, **extra):
+    req = urllib.request.Request(f"{BASE}/api/action", data=json.dumps({"action": name, **extra}).encode(),
                                  headers={"Content-Type": "application/json"}, method="POST")
     urllib.request.urlopen(req).read()
 
@@ -38,6 +38,7 @@ def check(cond, msg):
 
 
 async def main():
+    action("configure", spec={})   # default scenario values
     action("clear_memory")
     action("reset")
     async with streamablehttp_client(f"{BASE}/mcp") as (r, w, _):

@@ -19,6 +19,7 @@ from mcp.types import ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 
+from .presets import PRESETS, preset_spec
 from .state import Scenario, dumps
 
 ROOT = Path(__file__).resolve().parent
@@ -175,10 +176,19 @@ async def state(_: Request):
     return JSONResponse(json.loads(dumps(scenario.snapshot())))
 
 
+@mcp.custom_route("/api/presets", methods=["GET"])
+async def presets(_: Request):
+    return JSONResponse({k: {"label": v["label"], "about": v["about"], "spec": preset_spec(k)}
+                         for k, v in PRESETS.items()})
+
+
 @mcp.custom_route("/api/action", methods=["POST"])
 async def action(req: Request):
     body = await req.json()
     act = body.get("action")
+    if act == "configure":
+        res = scenario.configure(body.get("spec") or {})
+        return JSONResponse(res, status_code=400 if "error" in res else 200)
     if act == "drift":
         scenario.drift()
     elif act == "reset":

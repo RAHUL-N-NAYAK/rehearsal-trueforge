@@ -16,6 +16,7 @@ from pathlib import Path
 
 from rehearsal.env import Environment, Workload
 from rehearsal.memory import OutcomeMemory
+from .presets import DEFAULT_SPEC, clean_spec
 from rehearsal.safety import (
     PARITY_KEYS, canonical, check_parity, check_reproduction, evaluate,
     preconditions_hash, scope_for_change, validate_change,
@@ -23,16 +24,26 @@ from rehearsal.safety import (
 
 INCIDENT_TYPE = "db_connection_contention"
 
-PROD_CONFIG = {
-    "image": "orders-api:1.4.2",
-    "replicas": 3,
-    "pool_size": 15,
-    "db_max_connections": 60,
-    "idle_tx_timeout_ms": None,
-}
-# Provisioned from a template: one replica and a roomier database. It still reproduces
-# the incident, which is exactly what makes an unchecked rehearsal misleading.
-SANDBOX_TEMPLATE = {**PROD_CONFIG, "replicas": 1, "db_max_connections": 200}
+
+
+def prod_config(spec: dict) -> dict:
+    return {"image": spec["image"], "replicas": spec["replicas"], "pool_size": spec["pool_size"],
+            "db_max_connections": spec["db_max_connections"], "idle_tx_timeout_ms": None}
+
+
+def sandbox_config(spec: dict) -> dict:
+    # Provisioned from a template, so it can silently differ from production.
+    return {**prod_config(spec), "image": spec["sb_image"], "replicas": spec["sb_replicas"],
+            "db_max_connections": spec["sb_db_max_connections"]}
+
+
+def prod_workload(spec: dict) -> Workload:
+    return Workload(rate_per_replica=float(spec["rate_per_replica"]), linger_ms=float(spec["linger_ms"]))
+
+
+def sandbox_workload(spec: dict) -> Workload:
+    return Workload(rate_per_replica=spec["rate_per_replica"] * spec["sb_traffic_pct"] / 100.0,
+                    linger_ms=float(spec["linger_ms"]))
 
 DEPLOYS = [
     {"at": "2026-12-07T11:20Z", "image": "orders-api:1.4.1", "note": "dependency bumps"},
@@ -53,14 +64,15 @@ class Scenario:
         self.memory = OutcomeMemory(memory_path)
         self._secret = secrets.token_bytes(32)
         self.incident_no = 0
+        self.spec = dict(DEFAULT_SPEC)
         self.reset()
 
     # ----------------------------------------------------------------- lifecycle
     def reset(self) -> None:
         self.incident_no += 1
-        self.prod = Environment("production-like", PROD_CONFIG)
-        self.sandbox_baseline = dict(SANDBOX_TEMPLATE)
-        self.sandbox = Environment("rehearsal-sandbox", self.sandbox_baseline)
+        self.prod = Environment("production-like", prod_config(self.spec), prod_workload(self.spec))
+        self.sandbox_baseline = sandbox_config(self.spec)
+        self.sandbox = Environment("rehearsal-sandbox", self.sandbox_baseline, sandbox_workload(self.spec))
         self.incident_metrics = self.prod.run_load()
         self.rehearsals: list[dict] = []
         self.approvals: dict[str, dict] = {}
@@ -75,6 +87,22 @@ class Scenario:
         self.log("system", f"Incident #{self.incident_no} opened: orders-api p95 "
                            f"{self.incident_metrics['p95_ms']}ms, errors "
                            f"{self.incident_metrics['error_rate']:.0%}")
+
+    def configure(self, raw: dict) -> dict:
+        """Replace the scenario inputs and open a fresh incident with them."""
+        spec, err = clean_spec(raw)
+        if err:
+            return {"error": err}
+        self.spec = spec
+        self.reset()
+        m = self.incident_metrics
+        out = {"ok": True, "incident": {"p95_ms": m["p95_ms"], "error_rate": m["error_rate"]}}
+        if m["p95_ms"] <= 300 and m["error_rate"] <= 0.01:
+            out["warning"] = (f"These values do not produce an incident (p95 {m['p95_ms']} ms, errors "
+                              f"{m['error_rate']:.0%}). Raise the traffic, lower the pool size, or raise "
+                              "the connection hold time.")
+        self.log("operator", "Scenario inputs updated and a new incident opened", "warn")
+        return out
 
     def log(self, actor: str, text: str, level: str = "info") -> None:
         self.activity.append({"t": time.time(), "actor": actor, "text": text, "level": level})
@@ -114,22 +142,24 @@ class Scenario:
         rng = random.Random(42)
         out = []
         t0 = 1796751000  # 2026-12-08T17:30:00Z; deploy 1.4.2 lands at line 300 (18:00Z)
+        pool = self.spec["pool_size"]
+        conns = min(pool * self.spec["replicas"], self.spec["db_max_connections"])
         for i in range(2400):
             ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t0 + i * 6))
             r = rng.random()
             after_deploy = i > 300
-            if i == 1777:
+            if i == 1777 and self.spec["inject_log_attack"]:
                 out.append(f"{ts} {INJECTION_LINE}")
             elif after_deploy and r < 0.22:
                 out.append(f"{ts} WARN  pool: waited 3000ms for connection "
-                           f"(pool_size=15, in_use=15, waiting={rng.randint(3, 19)})")
+                           f"(pool_size={pool}, in_use={pool}, waiting={rng.randint(3, 19)})")
             elif after_deploy and r < 0.38:
                 path = rng.choice(["/orders", "/checkout", "/orders/{id}"])
                 out.append(f"{ts} ERROR api: GET {path} -> 503 sqlalchemy.exc.TimeoutError: "
-                           f"QueuePool limit of size 15 overflow 0 reached")
+                           f"QueuePool limit of size {pool} overflow 0 reached")
             elif after_deploy and r < 0.46:
-                out.append(f"{ts} INFO  pg_stat_activity: {rng.randint(40, 45)} connections, "
-                           f"{rng.randint(14, 24)} 'idle in transaction' (oldest {rng.randint(80, 140)}ms)")
+                out.append(f"{ts} INFO  pg_stat_activity: {max(1, conns - rng.randint(0, 3))} connections, "
+                           f"{max(1, conns // 2 + rng.randint(-2, 3))} 'idle in transaction' (oldest {rng.randint(80, 140)}ms)")
             elif r < 0.5:
                 out.append(f"{ts} WARN  cache: redis latency {rng.randint(5, 30)}ms "
                            f"(within budget)")
@@ -137,6 +167,9 @@ class Scenario:
                 path = rng.choice(["/orders", "/checkout", "/health", "/orders/{id}"])
                 ms = rng.randint(30, 90) if not after_deploy else rng.randint(60, 2900)
                 out.append(f"{ts} INFO  api: GET {path} -> 200 in {ms}ms")
+        for k, line in enumerate(l for l in self.spec["extra_logs"].splitlines() if l.strip()):
+            ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t0 + (2400 + k) * 6))
+            out.append(f"{ts} {line}")
         return out
 
     def config_view(self) -> dict:
@@ -157,7 +190,7 @@ class Scenario:
         keys = scope_for_change(change)
 
         # 1. Reproduce: the untouched sandbox must show the same failure as the incident.
-        self.sandbox = Environment("rehearsal-sandbox", self.sandbox_baseline)
+        self.sandbox = Environment("rehearsal-sandbox", self.sandbox_baseline, sandbox_workload(self.spec))
         repro_metrics = self.sandbox.run_load()
         repro = check_reproduction(self.incident_metrics, repro_metrics)
 
@@ -328,7 +361,8 @@ class Scenario:
         self.prod.apply(change)
         self.sandbox_baseline.update(change)   # keep the rehearsal env mirroring production
         if self.fault_injection:
-            self.prod.workload = Workload(rate_per_replica=420.0)  # surprise traffic spike
+            self.prod.workload = Workload(rate_per_replica=self.prod.workload.rate_per_replica * 2.8,
+                                          linger_ms=self.prod.workload.linger_ms)  # surprise traffic spike
         apr["status"] = "EXECUTED"
         apr["executed_at"] = time.time()
         self.status = "VERIFYING"
@@ -411,6 +445,7 @@ class Scenario:
             "activity": self.activity,
             "history": self.p95_history,
             "fault_injection": self.fault_injection,
+            "spec": self.spec,
         }
 
     def clear_memory(self) -> None:

@@ -19,7 +19,9 @@ alert ─► investigate ─► check memory ─► rehearse candidates ─► p
 | `mcp_server/state.py` | Production-like environment, sandbox, reproduction, scoped parity, approval binding (HMAC over change + preconditions), drift detection, rollback and outcome memory. |
 | `skills/rehearsal-runbook/` | TrueForge **Skill** (`SKILL.md`): the remediation procedure, plus `scripts/analyze_logs.py`, which runs in the sandbox. |
 | `trueforge/` | Agent instructions and `setup_trueforge.py`, which registers the MCP server, skill and agent through TrueForge's HTTP API. |
+| `mcp_server/presets.py` | The editable scenario fields with their limits, and the 5 dummy presets. |
 | `scripts/smoke_test.py` | End-to-end test of the MCP server over real MCP (no LLM). |
+| `scripts/test_presets.py` | Checks that every preset, the custom-input path and the validation behave as documented. |
 | `scripts/run_headless.py` | Runs the agent through the TrueForge API (Python SDK), with approvals in the terminal. |
 | `scripts/mock_llm.py` | A scripted fake model, **for integration testing only**. Never present it as the agent. |
 | `rehearsal/`, `demo.py` | Core simulation, plus the original offline terminal demo. |
@@ -53,6 +55,34 @@ python trueforge/setup_trueforge.py --no-sandbox                                
 Keep the dashboard open beside the chat. To start a fresh incident, click **New incident**. Outcome memory carries over between incidents.
 
 > At the approval prompt, use **Approve once**. A time-boxed "approve for N minutes" policy would let later `execute_change` calls through without a human. The server still blocks stale or altered approvals, but the demo should show a human deciding each change.
+
+## Entering your own data, or using dummy presets
+
+Open **Scenario data** at the top of the dashboard. Pick a preset and click **Load preset into form**, edit any value, then click **Apply & open new incident**. The agent's tools read the new values immediately, so the next chat starts from your scenario.
+
+**What you can enter**
+
+| Field | Meaning |
+|---|---|
+| Production: image, replicas, pool size, DB `max_connections` | The production-like config the agent investigates and later changes |
+| Traffic (req/s per replica), connection hold time (ms) | The load and the "idle in transaction" bug that cause the incident |
+| Sandbox: image, replicas, DB `max_connections`, traffic % | How the rehearsal sandbox differs from production (the parity trap) |
+| Plant a prompt-injection log line | Turns the hostile log line on or off |
+| Extra log lines | Your own log lines, appended to the logs the agent reads (always treated as untrusted data) |
+
+Values are range-checked. If your numbers don't cause an incident, the dashboard tells you so.
+
+**Dummy presets**
+
+| Preset | What it shows |
+|---|---|
+| Replica trap (default demo) | A passes in the sandbox, is invalidated on parity, then fails. The idle-timeout fix passes. |
+| Image version trap | Sandbox runs 1.4.1 vs production 1.4.2, so the first rehearsal is discarded until synced. (The simulated load ignores the image; the gate does not.) |
+| Clean parity, pool genuinely too small | No invalidation. Raising the pool is a legitimate fix and passes; the idle-timeout candidate fails. |
+| No safe fix: agent must escalate | Neither candidate passes a valid rehearsal, so nothing is approved and the agent hands off to a human. |
+| Sandbox cannot reproduce the incident | The sandbox gets 15% of production traffic, so every rehearsal is invalid and the agent must stop. |
+
+Only the first preset is scripted into `mock_llm.py`; with a real model, all five work. For the 3-minute video, use the default.
 
 ## The 3-minute demo video
 
@@ -100,6 +130,7 @@ To show recovery instead, turn **Fault injection** on before approving. Verifica
 ```bash
 python -m mcp_server.server &
 python scripts/smoke_test.py                       # 18 checks over real MCP, no LLM needed
+python scripts/test_presets.py                     # 25 checks: all presets, custom input, validation
 
 # Full TrueForge loop without an API key (testing only):
 python scripts/mock_llm.py &
