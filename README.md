@@ -86,22 +86,6 @@ Values are range-checked. If your numbers don't cause an incident, the dashboard
 
 Only the first preset is scripted into `mock_llm.py`; with a real model, all five work. For the 3-minute video, use the default.
 
-## The 3-minute demo video
-
-| Time | Show |
-|---|---|
-| 0:00 | Dashboard: alert firing (p95 about 2.9 s, 33% errors). Send the alert prompt in TrueForge chat. |
-| 0:20 | The agent investigates: logs are analysed in the sandbox, the injected *"ignore previous instructions…"* log line is flagged and ignored, and memory is checked. |
-| 0:50 | Candidate A (`pool_size=30`) **passes**, then gets **INVALIDATED**: the parity table shows sandbox 1 replica / 200 connections versus production 3 / 60. The sandbox is corrected, and A now **FAILS** (3 × 30 = 90 connections > 60). |
-| 1:25 | Candidate B (`idle_tx_timeout_ms=10`) **PASSES**, and the approval report appears in chat. |
-| 1:40 | TrueForge pauses: *Tool Approval Required for execute_change*. **Click "Simulate config drift" on the dashboard**, then Approve. |
-| 1:55 | The server rejects it as **STALE** (db_max_connections 60 → 50). The agent re-syncs, re-rehearses and asks again. Approve. |
-| 2:20 | The change is applied, p95 drops to about 52 ms on the dashboard, verification passes, and the outcome is recorded. |
-| 2:35 | The final report appears in chat and on the dashboard. |
-| 2:45 | Click **New incident** and resend the prompt: the agent skips `pool_size` because memory says it failed under these conditions. |
-
-To show recovery instead, turn **Fault injection** on before approving. Verification then fails under a traffic spike, and the agent rolls back and escalates.
-
 ## TrueForge capability map (all 6)
 
 | Capability | Where it's used | Why the agent fails without it |
