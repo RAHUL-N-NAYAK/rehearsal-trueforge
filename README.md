@@ -1,5 +1,7 @@
 # Rehearsal
 
+Demo video link: https://youtu.be/GHikaZHcKNM
+
 **An evidence-driven production remediation agent on TrueForge.**
 Rehearsal doesn't just ask whether a fix works. It first asks whether the environment it tested in was trustworthy enough to answer that.
 
